@@ -1,6 +1,6 @@
 {
 	"name": "SemanticMediaWiki",
-	"version": "7.4.2-alpha",
+	"version": "7.5.2-alpha",
 	"author": [
 		"[https://korrekt.org Markus Krötzsch]",
 		"[https://EntropyWins.wtf/mediawiki Jeroen De Dauw]",
@@ -50,12 +50,17 @@
 		"TitleQuickPermissions": "SemanticMediaWiki.TitleQuickPermissions",
 		"TitleIsMovable": "SemanticMediaWiki.TitleIsMovable",
 		"ArticlePurge": "SemanticMediaWiki.ArticlePurge",
-		"ArticleDelete": "SemanticMediaWiki.ArticleDelete",
+		"PageDeleteComplete": "SemanticMediaWiki.PageDeleteComplete",
 		"ArticleFromTitle": "SemanticMediaWiki.ArticleFromTitle",
 		"ArticleProtectComplete": "SemanticMediaWiki.ArticleProtectComplete",
 		"ArticleViewHeader": "SemanticMediaWiki.ArticleViewHeader",
 		"RevisionFromEditComplete": "SemanticMediaWiki.RevisionFromEditComplete",
+		"PageSaveComplete": "SemanticMediaWiki.PageSaveComplete",
+		"LinksUpdate": "SemanticMediaWiki.LinksUpdate",
 		"LinksUpdateComplete": "SemanticMediaWiki.LinksUpdateComplete",
+		"ParserCacheSaveComplete": "SemanticMediaWiki.ParserCacheSaveComplete",
+		"ContentAlterParserOutput": "SemanticMediaWiki.ContentAlterParserOutput",
+		"GetDoubleUnderscoreIDs": "SemanticMediaWiki.GetDoubleUnderscoreIDs",
 		"FileUpload": "SemanticMediaWiki.FileUpload",
 		"MaintenanceUpdateAddParams": "SemanticMediaWiki.MaintenanceUpdateAddParams",
 		"ResourceLoaderGetConfigVars": "SemanticMediaWiki.ResourceLoaderGetConfigVars",
@@ -88,6 +93,18 @@
 		"SMW::Admin::RegisterTaskHandlers": "SemanticMediaWiki.Elastic.RegisterTaskHandlers"
 	},
 	"HookHandlers": {
+		"SemanticMediaWiki.ContentAlterParserOutput": {
+			"class": "SMW\\MediaWiki\\Hooks\\ContentAlterParserOutput",
+			"services": [
+				"SMW.PageCompleter"
+			]
+		},
+		"SemanticMediaWiki.GetDoubleUnderscoreIDs": {
+			"class": "SMW\\MediaWiki\\Hooks\\GetDoubleUnderscoreIDs",
+			"services": [
+				"HookContainer"
+			]
+		},
 		"SemanticMediaWiki.CanonicalNamespaces": {
 			"class": "SMW\\MediaWiki\\Hooks\\CanonicalNamespaces"
 		},
@@ -95,12 +112,8 @@
 			"class": "SMW\\MediaWiki\\Hooks\\ParserAfterTidy",
 			"services": [
 				"SMW.NamespaceExaminer",
-				"SMW.ObjectCache",
-				"SMW.ApplicationFactory",
-				"HookContainer",
-				"SMW.Settings",
 				"SMW.Logger",
-				"RestrictionStore"
+				"SMW.PageCompleter"
 			]
 		},
 		"SemanticMediaWiki.ParserClearState": {
@@ -201,19 +214,23 @@
 			"class": "SMW\\MediaWiki\\Hooks\\ArticlePurge",
 			"services": [
 				"SMW.Store",
-				"SMW.ObjectCache",
+				"SMW.ContentParserFactory",
+				"SMW.ParserDataFactory",
+				"SMW.NamespaceExaminer",
+				"SMW.RevisionGuard",
+				"SMW.PurgedPages",
 				"SMW.Settings",
 				"SMW.EventDispatcher"
 			]
 		},
-		"SemanticMediaWiki.ArticleDelete": {
+		"SemanticMediaWiki.PageDeleteComplete": {
 			"class": "SMW\\MediaWiki\\Hooks\\ArticleDelete",
 			"services": [
 				"SMW.Store",
 				"SMW.JobFactory",
 				"SMW.EventDispatcher",
 				"SMW.SerializerFactory",
-				"SMW.ApplicationFactory"
+				"SMW.RevisionGuard"
 			]
 		},
 		"SemanticMediaWiki.ArticleFromTitle": {
@@ -246,10 +263,21 @@
 			"services": [
 				"SMW.PropertyAnnotatorFactory",
 				"SMW.SchemaFactory",
-				"SMW.Store",
 				"SMW.EventDispatcher",
 				"SMW.MwCollaboratorFactory",
 				"UserFactory"
+			]
+		},
+		"SemanticMediaWiki.PageSaveComplete": {
+			"class": "SMW\\MediaWiki\\Hooks\\PageSaveComplete",
+			"services": [
+				"SMW.SavedRevisions"
+			]
+		},
+		"SemanticMediaWiki.LinksUpdate": {
+			"class": "SMW\\MediaWiki\\Hooks\\LinksUpdate",
+			"services": [
+				"SMW.PurgedPages"
 			]
 		},
 		"SemanticMediaWiki.LinksUpdateComplete": {
@@ -259,8 +287,15 @@
 				"SMW.ContentParserFactory",
 				"SMW.RevisionGuard",
 				"SMW.SiteReadiness",
-				"SMW.ParsoidUse",
+				"SMW.ParsoidAnnotationLinks",
+				"SMW.PurgedPages",
 				"SMW.Logger"
+			]
+		},
+		"SemanticMediaWiki.ParserCacheSaveComplete": {
+			"class": "SMW\\MediaWiki\\Hooks\\ParserCacheSaveComplete",
+			"services": [
+				"SMW.PurgedPages"
 			]
 		},
 		"SemanticMediaWiki.FileUpload": {
@@ -442,6 +477,14 @@
 			]
 		}
 	},
+	"ParsoidModules": [
+		{
+			"name": "SemanticMediaWiki",
+			"domProcessors": [
+				"SMW\\MediaWiki\\Parsoid\\InTextAnnotationProcessor"
+			]
+		}
+	],
 	"APIModules": {
 		"smwinfo": {
 			"class": "SMW\\MediaWiki\\Api\\Info",
@@ -534,7 +577,8 @@
 	],
 	"ExtensionMessagesFiles": {
 		"SemanticMediaWikiAlias": "i18n/extra/SemanticMediaWiki.alias.php",
-		"SemanticMediaWikiMagic": "i18n/extra/SemanticMediaWiki.magic.php"
+		"SemanticMediaWikiMagic": "i18n/extra/SemanticMediaWiki.magic.php",
+		"SemanticMediaWikiNamespaces": "i18n/extra/SemanticMediaWiki.namespaces.php"
 	},
 	"AvailableRights": [
 		"smw-admin",
@@ -1389,7 +1433,7 @@
 		},
 		"EnabledDeferredUpdate": {
 			"value": true,
-			"description": "When `true`, defers store updates via MediaWiki's `DeferredUpdates` mechanism."
+			"description": "Deprecated since 7.5.0. Has no effect on Semantic MediaWiki's own updates."
 		},
 		"EnabledEditPageHelp": {
 			"value": false,

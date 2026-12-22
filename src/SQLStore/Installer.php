@@ -14,7 +14,6 @@ use SMW\Options;
 use SMW\Setup;
 use SMW\Setup\MigrateSmwJsonToDb;
 use SMW\SetupFile;
-use SMW\SQLStore\Installer\ParserExaminer;
 use SMW\SQLStore\Installer\TableOptimizer;
 use SMW\SQLStore\Installer\VersionExaminer;
 use SMW\SQLStore\TableBuilder\TableBuilder;
@@ -79,7 +78,6 @@ class Installer implements MessageReporter {
 		private TableBuildExaminer $tableBuildExaminer,
 		private VersionExaminer $versionExaminer,
 		private TableOptimizer $tableOptimizer,
-		private readonly ParserExaminer $parserExaminer,
 		private readonly TitleFactory $titleFactory,
 		private readonly JobFactory $jobFactory,
 	) {
@@ -166,10 +164,6 @@ class Installer implements MessageReporter {
 		);
 
 		$this->tableOptimizer->setMessageReporter(
-			$this->messageReporter
-		);
-
-		$this->parserExaminer->setMessageReporter(
 			$this->messageReporter
 		);
 
@@ -274,7 +268,6 @@ class Installer implements MessageReporter {
 		);
 
 		$this->outputReport( $timer );
-		$this->parserExaminer->reportParsoidUse();
 		$this->printBottom();
 
 		return true;
@@ -401,9 +394,7 @@ class Installer implements MessageReporter {
 		/** @var Job $propertyStatisticsRebuildJob */
 		$propertyStatisticsRebuildJob = $this->jobFactory->newJob(
 			'smw.propertyStatisticsRebuild',
-			[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey() ]
-				+ Job::newRootJobParams( 'smw.propertyStatisticsRebuild', $title )
-				+ [ 'waitOnCommandLine' => true ]
+			[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'waitOnCommandLine' => true ]
 		);
 
 		$propertyStatisticsRebuildJob->insert();
@@ -419,9 +410,7 @@ class Installer implements MessageReporter {
 		/** @var Job $entityIdDisposerJob */
 		$entityIdDisposerJob = $this->jobFactory->newJob(
 			'smw.entityIdDisposer',
-			[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey() ]
-				+ Job::newRootJobParams( 'smw.entityIdDisposer', $title )
-				+ [ 'waitOnCommandLine' => true ]
+			[ 'namespace' => $title->getNamespace(), 'title' => $title->getDBkey(), 'waitOnCommandLine' => true ]
 		);
 
 		$entityIdDisposerJob->insert();

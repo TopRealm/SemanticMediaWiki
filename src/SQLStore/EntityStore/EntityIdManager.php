@@ -529,7 +529,7 @@ class EntityIdManager {
 	 * when it carries none or is a redirect, the ID found with redirects
 	 * resolved.
 	 *
-	 * @since 7.4.2
+	 * @since 7.5.0
 	 */
 	public function findCanonicalId( WikiPage $subject ): int {
 		if ( $subject->getId() !== 0 && $subject->getInterwiki() !== SMW_SQL3_SMWREDIIW ) {
@@ -756,6 +756,17 @@ class EntityIdManager {
 			$interwiki,
 			$this->computeSha1( $hash )
 		);
+
+		if ( $interwiki === SMW_SQL3_SMWDELETEIW ) {
+			// The page may be created again in this process, and must not get the ID of its deleted entity
+			$this->deleteCache(
+				$subject->getDBKey(),
+				$subject->getNamespace(),
+				$subject->getInterWiki(),
+				$subject->getSubobjectName()
+			);
+			return;
+		}
 
 		$this->setCache(
 			$subject->getDBKey(),

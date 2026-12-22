@@ -2,7 +2,9 @@
 
 namespace SMW\Tests\Unit\MediaWiki\Hooks;
 
+use MediaWiki\Deferred\LinksUpdate\LinksDeletionUpdate;
 use MediaWiki\Deferred\LinksUpdate\LinksUpdate;
+use MediaWiki\Json\JsonCodec;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Title\Title;
@@ -10,10 +12,10 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use SMW\MediaWiki\Hooks\LinksUpdateComplete;
 use SMW\MediaWiki\Jobs\ContentParserFactory;
-use SMW\MediaWiki\ParsoidUse;
+use SMW\MediaWiki\ParsoidAnnotationLinks;
+use SMW\MediaWiki\PurgedPages;
 use SMW\MediaWiki\RevisionGuard;
 use SMW\NamespaceExaminer;
-use SMW\Parser\ContentParser;
 use SMW\SiteReadiness;
 use SMW\SQLStore\SQLStore;
 use SMW\Tests\TestEnvironment;
@@ -35,7 +37,6 @@ class LinksUpdateCompleteTest extends TestCase {
 	private $revisionGuard;
 	private $contentParserFactory;
 	private $siteReadiness;
-	private $parsoidUse;
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -52,8 +53,6 @@ class LinksUpdateCompleteTest extends TestCase {
 
 		$this->siteReadiness = $this->createMock( SiteReadiness::class );
 		$this->siteReadiness->method( 'isReady' )->willReturn( true );
-
-		$this->parsoidUse = $this->createStub( ParsoidUse::class );
 	}
 
 	protected function tearDown(): void {
@@ -67,7 +66,8 @@ class LinksUpdateCompleteTest extends TestCase {
 			$this->contentParserFactory,
 			$this->revisionGuard,
 			$this->siteReadiness,
-			$this->parsoidUse,
+			$this->createStub( ParsoidAnnotationLinks::class ),
+			new PurgedPages( new JsonCodec() ),
 			$this->spyLogger
 		);
 	}
@@ -82,20 +82,15 @@ class LinksUpdateCompleteTest extends TestCase {
 				$this->contentParserFactory,
 				$this->revisionGuard,
 				$this->siteReadiness,
-				$this->parsoidUse,
+				$this->createStub( ParsoidAnnotationLinks::class ),
+				new PurgedPages( new JsonCodec() ),
 				$logger
 			)
 		);
 	}
 
 	public function testProcess() {
-		$title = $this->createMock( Title::class );
-		$title->method( 'getArticleID' )->willReturn( 11001 );
-		$title->method( 'getLatestRevID' )->willReturn( 9999 );
-		$title->method( 'getDBKey' )->willReturn( __METHOD__ );
-		$title->method( 'getPrefixedText' )->willReturn( __METHOD__ );
-		$title->method( 'getNamespace' )->willReturn( NS_MAIN );
-		$title->method( 'isSpecialPage' )->willReturn( false );
+		$title = $this->newTitleOfAPage( __METHOD__ );
 
 		$parserOutput = new ParserOutput();
 		$parserOutput->setTitleText( $title->getPrefixedText() );
@@ -128,6 +123,44 @@ class LinksUpdateCompleteTest extends TestCase {
 		$this->assertTrue(
 			$instance->onLinksUpdateComplete( new LinksUpdate( $title, $parserOutput ), null )
 		);
+	}
+
+	public function testLinksUpdateOfADeletedPageLeavesTheStoredDataAlone() {
+		$idTable = $this->getMockBuilder( '\stdClass' )
+			->setMethods( [ 'exists', 'findAssociatedRev', 'initCache' ] )
+			->getMock();
+		$idTable->method( 'exists' )->willReturn( true );
+		$idTable->method( 'findAssociatedRev' )->willReturn( 42 );
+
+		$store = $this->getMockBuilder( SQLStore::class )
+			->disableOriginalConstructor()
+			->setMethods( [ 'clearData', 'updateData', 'getObjectIds' ] )
+			->getMock();
+		$store->method( 'getObjectIds' )->willReturn( $idTable );
+		$store->expects( $this->never() )->method( 'clearData' );
+		$store->expects( $this->never() )->method( 'updateData' );
+		$this->testEnvironment->registerObject( 'Store', $store );
+
+		$linksUpdate = $this->createMock( LinksDeletionUpdate::class );
+		$linksUpdate->method( 'getTitle' )->willReturn( $this->newTitleOfAPage( __METHOD__ ) );
+		$linksUpdate->method( 'getParserOutput' )->willReturn( new ParserOutput() );
+
+		$instance = $this->newInstance();
+		$instance->disableDeferredUpdate();
+
+		$this->assertTrue( $instance->onLinksUpdateComplete( $linksUpdate, null ) );
+	}
+
+	private function newTitleOfAPage( string $text ): Title {
+		$title = $this->createMock( Title::class );
+		$title->method( 'getArticleID' )->willReturn( 11001 );
+		$title->method( 'getLatestRevID' )->willReturn( 9999 );
+		$title->method( 'getDBKey' )->willReturn( $text );
+		$title->method( 'getPrefixedText' )->willReturn( $text );
+		$title->method( 'getNamespace' )->willReturn( NS_MAIN );
+		$title->method( 'isSpecialPage' )->willReturn( false );
+
+		return $title;
 	}
 
 	private function registerStoreWithEmptyIdTable(): void {
@@ -205,64 +238,6 @@ class LinksUpdateCompleteTest extends TestCase {
 		$this->assertTrue(
 			$instance->onLinksUpdateComplete( $linksUpdate, null )
 		);
-	}
-
-	public function testWarnsWhenParsoidRunsTheLinksUpdate() {
-		$this->parsoidUse->method( 'forLinksUpdates' )->willReturn( true );
-		$this->namespaceExaminer->method( 'isSemanticEnabled' )->willReturn( true );
-
-		$warnings = $this->warningsFromLinksUpdateOf( 'Parsoid check' );
-
-		$this->assertCount( 1, $warnings );
-		$this->assertStringContainsString( 'parsed "Parsoid check" with Parsoid', $warnings[0] );
-	}
-
-	public function testDoesNotWarnWhenTheLegacyParserRunsTheLinksUpdate() {
-		$this->parsoidUse->method( 'forLinksUpdates' )->willReturn( false );
-		$this->namespaceExaminer->method( 'isSemanticEnabled' )->willReturn( true );
-
-		$this->assertSame( [], $this->warningsFromLinksUpdateOf( 'Legacy parser check' ) );
-	}
-
-	public function testDoesNotWarnForPagesInNamespacesWithoutSemanticLinks() {
-		$this->parsoidUse->method( 'forLinksUpdates' )->willReturn( true );
-		$this->namespaceExaminer->method( 'isSemanticEnabled' )->willReturn( false );
-
-		$this->assertSame( [], $this->warningsFromLinksUpdateOf( 'Namespace check' ) );
-	}
-
-	/**
-	 * @return string[]
-	 */
-	private function warningsFromLinksUpdateOf( string $pageName ): array {
-		$title = MediaWikiServices::getInstance()->getTitleFactory()->newFromText( $pageName );
-
-		$linksUpdate = $this->createStub( LinksUpdate::class );
-		$linksUpdate->method( 'getTitle' )->willReturn( $title );
-		$linksUpdate->method( 'getParserOutput' )->willReturn( new ParserOutput() );
-
-		$contentParser = $this->createStub( ContentParser::class );
-		$contentParser->method( 'parse' )->willReturnSelf();
-		$this->contentParserFactory->method( 'newContentParser' )->willReturn( $contentParser );
-
-		$this->registerStoreWithEmptyIdTable();
-
-		$instance = $this->newInstance();
-		$instance->disableDeferredUpdate();
-
-		$warnings = [];
-		set_error_handler( static function ( int $level, string $message ) use ( &$warnings ): bool {
-			$warnings[] = $message;
-			return true;
-		}, E_USER_WARNING );
-
-		try {
-			$instance->onLinksUpdateComplete( $linksUpdate, null );
-		} finally {
-			restore_error_handler();
-		}
-
-		return $warnings;
 	}
 
 	public function testIsNotReady_DoNothing() {

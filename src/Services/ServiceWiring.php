@@ -39,11 +39,13 @@ use SMW\MediaWiki\Jobs\ParserDataFactory;
 use SMW\MediaWiki\LinkBatch;
 use SMW\MediaWiki\MediaWikiNsContentReader;
 use SMW\MediaWiki\MwCollaboratorFactory;
+use SMW\MediaWiki\PageCompleter;
 use SMW\MediaWiki\PageCreator;
-use SMW\MediaWiki\ParsoidUse;
+use SMW\MediaWiki\ParsoidAnnotationLinks;
 use SMW\MediaWiki\Permission\TitlePermissions;
 use SMW\MediaWiki\PermissionManager;
 use SMW\MediaWiki\PostProcHandlerFactory;
+use SMW\MediaWiki\PurgedPages;
 use SMW\MediaWiki\RevisionGuard;
 use SMW\NamespaceExaminer;
 use SMW\Parser\InTextAnnotationParserFactory;
@@ -52,6 +54,7 @@ use SMW\Property\AnnotatorFactory;
 use SMW\Property\SpecificationLookup;
 use SMW\PropertyLabelFinder;
 use SMW\Protection\ProtectionValidator;
+use SMW\Protection\SavedRevisions;
 use SMW\Query\Cache\ResultCache;
 use SMW\Query\Processor\ParamListProcessor;
 use SMW\Query\Processor\QueryCreator;
@@ -564,6 +567,20 @@ return [
 		);
 	},
 
+	'SMW.PageCompleter' => static function ( MediaWikiServices $services ): PageCompleter {
+		return new PageCompleter(
+			$services->getService( 'SMW.NamespaceExaminer' ),
+			$services->getService( 'SMW.ObjectCache' ),
+			$services->getService( 'SMW.ApplicationFactory' ),
+			$services->getHookContainer(),
+			$services->getRestrictionStore()
+		);
+	},
+
+	'SMW.ParsoidAnnotationLinks' => static function ( MediaWikiServices $services ): ParsoidAnnotationLinks {
+		return new ParsoidAnnotationLinks( $services->getConnectionProvider(), $services->getLinkTargetLookup() );
+	},
+
 	'SMW.ContentParserFactory' => static function ( MediaWikiServices $services ): ContentParserFactory {
 		$servicesFactory = ServicesFactory::getInstance();
 
@@ -601,10 +618,6 @@ return [
 
 	'SMW.Logger' => static function ( MediaWikiServices $services ): LoggerInterface {
 		return LoggerFactory::getInstance( 'smw' );
-	},
-
-	'SMW.ParsoidUse' => static function ( MediaWikiServices $services ): ParsoidUse {
-		return new ParsoidUse( $services->getMainConfig() );
 	},
 
 	'SMW.PropertyLabelFinder' => static function ( MediaWikiServices $services ): PropertyLabelFinder {
@@ -855,6 +868,14 @@ return [
 		return $hierarchyLookup;
 	},
 
+	'SMW.SavedRevisions' => static function ( MediaWikiServices $services ): SavedRevisions {
+		return new SavedRevisions();
+	},
+
+	'SMW.PurgedPages' => static function ( MediaWikiServices $services ): PurgedPages {
+		return new PurgedPages( $services->getJsonCodec() );
+	},
+
 	'SMW.EventDispatcher' => static function ( MediaWikiServices $services ): EventDispatcher {
 		return ServicesFactory::getInstance()->getEventDispatcher();
 	},
@@ -902,7 +923,7 @@ return [
 			$servicesFactory->newJobFactory(),
 			$servicesFactory->getEventDispatcher(),
 			$servicesFactory->getSerializerFactory(),
-			$servicesFactory
+			$servicesFactory->getRevisionGuard()
 		);
 	},
 

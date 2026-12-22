@@ -12,6 +12,7 @@ use MediaWiki\Parser\ParserOutput;
 use MediaWiki\Revision\RevisionLookup;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
+use MediaWiki\User\UserIdentity;
 use RuntimeException;
 use SMW\CacheFactory;
 use SMW\Connection\ConnectionManager;
@@ -344,7 +345,9 @@ class ServicesFactory {
 			'PageUpdater' => fn () => $this->newPageUpdater( ...$args ),
 			// @phan-suppress-next-line PhanParamTooFewUnpack
 			'ContentParser' => fn () => $this->newContentParser( ...$args ),
+			// @deprecated since 7.5.0, use MediaWiki's DeferredUpdates
 			'DeferredCallableUpdate' => fn () => $this->newDeferredCallableUpdate( ...$args ),
+			// @deprecated since 7.5.0, use MediaWiki's DeferredUpdates
 			'DeferredTransactionalCallableUpdate' => fn () => $this->newDeferredTransactionalCallableUpdate( ...$args ),
 			'TempFile' => fn () => $this->newTempFile(),
 			// @phan-suppress-next-line PhanParamTooFewUnpack
@@ -673,7 +676,7 @@ class ServicesFactory {
 	/**
 	 * @since 2.5
 	 */
-	public function newPageUpdater( $connection = null, ?TransactionalCallableUpdate $transactionalCallableUpdate = null ): PageUpdater {
+	public function newPageUpdater( $connection = null ): PageUpdater {
 		if ( array_key_exists( 'PageUpdater', $this->testOverrides ) ) {
 			return $this->testOverrides['PageUpdater'];
 		}
@@ -682,11 +685,7 @@ class ServicesFactory {
 			$connection = $this->getStore()->getConnection( 'mw.db' );
 		}
 
-		if ( $transactionalCallableUpdate === null ) {
-			$transactionalCallableUpdate = $this->newDeferredTransactionalCallableUpdate();
-		}
-
-		$pageUpdater = new PageUpdater( $connection, $transactionalCallableUpdate );
+		$pageUpdater = new PageUpdater( $connection );
 
 		$pageUpdater->setLogger(
 			LoggerFactory::getInstance( 'smw' )
@@ -1049,7 +1048,7 @@ class ServicesFactory {
 	/**
 	 * @since 7.0.0
 	 */
-	public function newEditProtectionUpdater( WikiPage $wikiPage, ?User $user = null ): EditProtectionUpdater {
+	public function newEditProtectionUpdater( WikiPage $wikiPage, ?UserIdentity $user ): EditProtectionUpdater {
 		if ( array_key_exists( 'EditProtectionUpdater', $this->testOverrides ) ) {
 			return $this->testOverrides['EditProtectionUpdater'];
 		}
@@ -1527,6 +1526,7 @@ class ServicesFactory {
 
 	/**
 	 * @since 2.4
+	 * @deprecated since 7.5.0, use MediaWiki's DeferredUpdates::addCallableUpdate()
 	 *
 	 * @param callable|null $callback
 	 */
@@ -1554,6 +1554,7 @@ class ServicesFactory {
 
 	/**
 	 * @since 3.0
+	 * @deprecated since 7.5.0, use MediaWiki's DeferredUpdates::addCallableUpdate() or AutoCommitUpdate
 	 *
 	 * @param callable|null $callback
 	 */

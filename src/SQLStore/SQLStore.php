@@ -2,6 +2,7 @@
 
 namespace SMW\SQLStore;
 
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
 use RuntimeException;
@@ -332,10 +333,7 @@ class SQLStore extends Store {
 			return;
 		}
 
-		$deferredCallableUpdate = $this->factory->newDeferredCallableCachedListLookupUpdate();
-		$deferredCallableUpdate->setOrigin( __METHOD__ );
-		$deferredCallableUpdate->waitOnTransactionIdle();
-		$deferredCallableUpdate->pushUpdate();
+		DeferredUpdates::addCallableUpdate( [ $this, 'deleteListLookupCaches' ] );
 	}
 
 ///// Query answering /////
@@ -403,6 +401,16 @@ class SQLStore extends Store {
 
 	public function getStatistics() {
 		return $this->factory->newUsageStatisticsCachedListLookup()->fetchList();
+	}
+
+	/**
+	 * Clears the cached lists of Special:Properties, Special:UnusedProperties and
+	 * Special:WantedProperties, and the cached statistics.
+	 *
+	 * @since 7.5.0
+	 */
+	public function deleteListLookupCaches(): void {
+		$this->factory->deleteListLookupCaches();
 	}
 
 ///// Setup store /////

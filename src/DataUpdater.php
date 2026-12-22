@@ -3,23 +3,23 @@
 namespace SMW;
 
 use Exception;
-use MediaWiki\Context\RequestContext;
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Revision\RevisionRecord;
 use MediaWiki\Title\Title;
 use MediaWiki\User\User;
+use MediaWiki\User\UserIdentity;
 use Psr\Log\LoggerAwareTrait;
 use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage as DIWikiPage;
 use SMW\DataModel\SemanticData;
 use SMW\EventDispatcher\EventDispatcher;
-use SMW\MediaWiki\Deferred\TransactionalCallableUpdate as DeferredUpdate;
 use SMW\MediaWiki\Jobs\UpdateJob;
 use SMW\MediaWiki\PageCreator;
 use SMW\MediaWiki\RevisionGuardAwareTrait;
 use SMW\Property\ChangePropagationNotifier;
 use SMW\Services\ServicesFactory as ApplicationFactory;
-use Wikimedia\Rdbms\DBError;
+use Throwable;
 use WikiPage;
 
 /**
@@ -179,42 +179,17 @@ class DataUpdater {
 			return false;
 		}
 
-		DeferredUpdate::releasePendingUpdates();
-
 		if ( !$this->isDeferrableUpdate || $this->isCommandLineMode ) {
-			return $this->runUpdate();
+			return $this->update( null );
 		}
 
-		$hash = $this->getSubject()->getHash();
-
-		$deferredUpdate = DeferredUpdate::newUpdate(
-			[
-				$this,
-				'runUpdate'
-			],
-			$this->store->getConnection( 'mw.db' )
+		DeferredUpdates::addCallableUpdate(
+			function ( string $fname ): void {
+				$this->update( $this->store->getConnection( 'mw.db' )->getEmptyTransactionTicket( $fname ) );
+			},
+			DeferredUpdates::POSTSEND,
+			MediaWikiServices::getInstance()->getConnectionProvider()->getPrimaryDatabase()
 		);
-
-		$deferredUpdate->catchExceptionAndRethrow( true );
-
-		$deferredUpdate->setOrigin(
-			[
-				__METHOD__,
-				$this->origin,
-				$hash
-			]
-		);
-
-		$deferredUpdate->setLogger(
-			$this->logger
-		);
-
-		$deferredUpdate->isDeferrableUpdate(
-			$this->isDeferrableUpdate
-		);
-
-		$deferredUpdate->commitWithTransactionTicket();
-		$deferredUpdate->pushUpdate();
 
 		return true;
 	}
@@ -231,11 +206,21 @@ class DataUpdater {
 	}
 
 	/**
+	 * @deprecated since 7.5.0, use doUpdate()
+	 */
+	public function runUpdate(): bool {
+		return $this->update( null );
+	}
+
+	/**
 	 * @note Make sure to have a valid revision (null means delete etc.) and
 	 * check if semantic data should be processed and displayed for a page in
 	 * the given namespace
+	 *
+	 * @param int|null $transactionTicket Null leaves the commit to the caller's transaction
 	 */
-	public function runUpdate(): bool {
+	private function update( ?int $transactionTicket ): bool {
+		$startTime = microtime( true );
 		$applicationFactory = ApplicationFactory::getInstance();
 
 		if ( $this->canCreateUpdateJob === null ) {
@@ -271,15 +256,23 @@ class DataUpdater {
 		// In case of a restricted update, only the protection update is required
 		// hence the process bails-out early to avoid unnecessary DB connections
 		// or updates
-		if ( $this->checkUpdateEditProtection( $wikiPage ) === true ) {
+		if ( $this->checkUpdateEditProtection( $wikiPage, $revision ) === true ) {
 			return true;
 		}
 
 		$this->checkChangePropagation();
 
+		$connection = $this->store->getConnection( 'mw.db' );
+
+		// An update job doesn't repeat the steps only an edit runs, so a failed store update must not undo them
+		$connection->commitAndWaitForReplication( __METHOD__, $transactionTicket, [ 'ifWritesSince' => $startTime ] );
+
 		try {
 			$this->updateData();
-		} catch ( DBError $e ) {
+			$connection->commitAndWaitForReplication( __METHOD__, $transactionTicket );
+		} catch ( Throwable $e ) {
+			// The ID cache can hold IDs and hashes that the rollback removes, and the retry can run in this process
+			$this->store->getObjectIds()->initCache();
 			$this->queueRetry( $e );
 			throw $e;
 		} finally {
@@ -365,24 +358,35 @@ class DataUpdater {
 			);
 	}
 
-	private function checkUpdateEditProtection( $wikiPage ) {
+	private function checkUpdateEditProtection( $wikiPage, ?RevisionRecord $revision ) {
 		$applicationFactory = ApplicationFactory::getInstance();
 
-		// Authorize the annotation-driven protection change against the user
-		// performing the current action rather than the page's latest-revision
-		// author. A change to a transcluded `Is edit protected` annotation
-		// re-parses the including page, whose last author may hold the
-		// edit-protection right, which would otherwise let an unprivileged edit of
-		// a transcluded template flip the including page's protection.
 		$editProtectionUpdater = $applicationFactory->create(
 			'EditProtectionUpdater',
 			$wikiPage,
-			RequestContext::getMain()->getUser()
+			$this->takeSavedBy( $revision )
 		);
 
 		$editProtectionUpdater->doUpdateFrom( $this->semanticData );
 
 		return $editProtectionUpdater->isRestrictedUpdate();
+	}
+
+	/**
+	 * An `Is edit protected` annotation changes the page's protection only for the user who saved the stored
+	 * revision, and only in the store update of that save. Neither the request's user nor the revision's author will
+	 * do: a template edit refreshes the pages that use it in jobs, which can run in any user's request, and the latest
+	 * revision of a protected page is the protecting admin's. A job runner keeps the record of a save made by one job
+	 * while it runs the later ones, so a refresh of the saved revision must not find it.
+	 */
+	private function takeSavedBy( ?RevisionRecord $revision ): ?UserIdentity {
+		$revisionId = $revision?->getId();
+
+		if ( $revisionId === null ) {
+			return null;
+		}
+
+		return MediaWikiServices::getInstance()->getService( 'SMW.SavedRevisions' )->takeSavedBy( $revisionId );
 	}
 
 	/**
@@ -429,7 +433,7 @@ class DataUpdater {
 	 * Nothing else stores the page's data again once its update failed. Update jobs cannot create
 	 * update jobs; one that fails in the job queue is retried by the queue.
 	 */
-	private function queueRetry( DBError $e ): void {
+	private function queueRetry( Throwable $e ): void {
 		$applicationFactory = ApplicationFactory::getInstance();
 
 		if ( !$this->canCreateUpdateJob || !$applicationFactory->getSettings()->get( 'smwgEnableUpdateJobs' ) ) {
@@ -443,7 +447,7 @@ class DataUpdater {
 				$title,
 				[ UpdateJob::FORCED_UPDATE => true, 'origin' => 'DataUpdater' ]
 			)->lazyPush();
-		} catch ( Exception $queueError ) {
+		} catch ( Throwable $queueError ) {
 			// The caller has to see why the update failed, not why queuing its retry failed
 			$this->logger->warning(
 				'Queuing an update job for {title} failed: {error}',
@@ -453,8 +457,13 @@ class DataUpdater {
 		}
 
 		$this->logger->info(
-			'Queued an update job for {title} because storing its semantic data failed: {error}',
-			[ 'role' => 'production', 'title' => $title->getPrefixedDBkey(), 'error' => $e->getMessage() ]
+			'Queued an update job for {title} ({origin}) because storing its semantic data failed: {error}',
+			[
+				'role' => 'production',
+				'title' => $title->getPrefixedDBkey(),
+				'origin' => implode( ', ', (array)$this->origin ),
+				'error' => $e->getMessage()
+			]
 		);
 	}
 
