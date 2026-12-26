@@ -1,6 +1,6 @@
 {
 	"name": "SemanticMediaWiki",
-	"version": "7.5.2-alpha",
+	"version": "7.5.3-alpha",
 	"author": [
 		"[https://korrekt.org Markus Krötzsch]",
 		"[https://EntropyWins.wtf/mediawiki Jeroen De Dauw]",
@@ -289,13 +289,16 @@
 				"SMW.SiteReadiness",
 				"SMW.ParsoidAnnotationLinks",
 				"SMW.PurgedPages",
+				"SMW.CachedRenderings",
+				"SMW.Settings",
 				"SMW.Logger"
 			]
 		},
 		"SemanticMediaWiki.ParserCacheSaveComplete": {
 			"class": "SMW\\MediaWiki\\Hooks\\ParserCacheSaveComplete",
 			"services": [
-				"SMW.PurgedPages"
+				"SMW.PurgedPages",
+				"SMW.CachedRenderings"
 			]
 		},
 		"SemanticMediaWiki.FileUpload": {
