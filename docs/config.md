@@ -826,6 +826,9 @@ When `true`, defers fulltext index updates to a background process
 decoupled from the storage update. Disabling this runs the index update
 synchronously with the wiki page update, which may increase update lag.
 
+When a page is redirected, moved or gets another sort key, the index entries
+of the pages that refer to it are always updated by jobs.
+
 **Since:** 2.5
 **Default:** `true`
 
@@ -1666,7 +1669,9 @@ auto-commit for such temporary table operations.
 ## $smwgQueryDependencyPropertyExemptionList
 
 Property keys excluded from query-dependency detection to avoid spurious
-cache purges.
+cache purges: when an edit changes only these properties of a page, pages
+whose queries list it keep their cached rendering, unless a query prints a
+changed one.
 
 - `_MDAT` excluded to avoid a purge on every page edit that changes
   `Modification date`.

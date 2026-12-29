@@ -58,6 +58,8 @@ use SMW\SQLStore\Lookup\UndeclaredPropertyListLookup;
 use SMW\SQLStore\Lookup\UnusedPropertyListLookup;
 use SMW\SQLStore\Lookup\UsageStatisticsListLookup;
 use SMW\SQLStore\PropertyTable\PropertyTableHashes;
+use SMW\SQLStore\QueryEngine\Fulltext\ReferenceChangeUpdater;
+use SMW\SQLStore\QueryEngine\FulltextSearchTableFactory;
 use SMW\SQLStore\QueryEngine\QueryEngine;
 use SMW\SQLStore\Rebuilder\EntityValidator;
 use SMW\SQLStore\Rebuilder\Rebuilder;
@@ -153,7 +155,12 @@ class SQLStoreFactory {
 	 * @return PropertyTableUpdater
 	 */
 	public function newPropertyTableUpdater(): PropertyTableUpdater {
-		return new PropertyTableUpdater( $this->store, $this->newPropertyStatisticsStore(), $this->getLogger() );
+		return new PropertyTableUpdater(
+			$this->store,
+			$this->newPropertyStatisticsStore(),
+			$this->getLogger(),
+			ApplicationFactory::getInstance()->getSettings()->get( 'smwgQueryDependencyPropertyExemptionList' )
+		);
 	}
 
 	/**
@@ -817,10 +824,19 @@ class SQLStoreFactory {
 	 */
 	public function newIdChanger(): IdChanger {
 		$idChanger = new IdChanger(
-			$this->store
+			$this->store,
+			$this->newTableFieldUpdater(),
+			$this->newReferenceChangeUpdater()
 		);
 
 		return $idChanger;
+	}
+
+	/**
+	 * @since 7.5.3
+	 */
+	public function newReferenceChangeUpdater(): ReferenceChangeUpdater {
+		return ( new FulltextSearchTableFactory() )->newReferenceChangeUpdater( $this->store );
 	}
 
 	/**
